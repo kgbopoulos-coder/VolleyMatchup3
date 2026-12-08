@@ -89,6 +89,7 @@ class MainActivity : AppCompatActivity() {
     private val completedSetCounts = mutableMapOf<String, Int>()
     private val completedSetBackCounts = mutableMapOf<String, Int>()
     private val completedSetFrontCounts = mutableMapOf<String, Int>()
+    private val serverTargetHistory = mutableMapOf<String, Int>()
     private val serverPreviousCounts = mutableMapOf<String, MutableMap<String, Int>>()
     private val serverPreviousBackCounts = mutableMapOf<String, MutableMap<String, Int>>()
     private val serverPreviousFrontCounts = mutableMapOf<String, MutableMap<String, Int>>()
@@ -131,7 +132,7 @@ class MainActivity : AppCompatActivity() {
         val serverRotationFrontCounts: Map<String,Map<String,Int>>,
         val opponentAttackPattern: Map<String,Int>, val opponentAttackPatternByContext: Map<String,Int>,
         val opponentAttackOrigins: Map<String,Int>,
-        val ourAttackStats: Map<String,Int>, val ourAttackCountThisRally: Int
+        val ourAttackStats: Map<String,Int>, val ourAttackCountThisRally: Int, val serverTargetHistory: Map<String,Int>
     )
     private var undoSnapshot: RallySnapshot? = null
     private var lastActionText = "Καμία ενέργεια"
@@ -152,7 +153,7 @@ class MainActivity : AppCompatActivity() {
             nestedCopy(serverPreviousFrontCounts), nestedCopy(serverSetCounts),
             nestedCopy(serverRotationBackCounts), nestedCopy(serverRotationFrontCounts),
             HashMap(opponentAttackPattern), HashMap(opponentAttackPatternByContext), HashMap(opponentAttackOrigins),
-            HashMap(ourAttackStats), ourAttackCountThisRally
+            HashMap(ourAttackStats), ourAttackCountThisRally, HashMap(serverTargetHistory)
         )
         lastActionText = action
     }
@@ -187,6 +188,7 @@ class MainActivity : AppCompatActivity() {
         restore(opponentAttackPattern,s.opponentAttackPattern); restore(opponentAttackPatternByContext,s.opponentAttackPatternByContext)
         restore(opponentAttackOrigins,s.opponentAttackOrigins)
         restore(ourAttackStats,s.ourAttackStats)
+        restore(serverTargetHistory,s.serverTargetHistory)
         ourAttackCountThisRally = s.ourAttackCountThisRally
         val undone = lastActionText
         undoSnapshot=null
@@ -215,6 +217,7 @@ class MainActivity : AppCompatActivity() {
             data.put("substitutionHistory", org.json.JSONArray(substitutionHistory))
             val maps = JSONObject()
             val stats = mapOf(
+                "serverTargetHistory" to serverTargetHistory,
                 "ourAttackStats" to ourAttackStats,
                 "receptionCounts" to receptionCounts,
                 "receptionCountsByRotation" to receptionCountsByRotation,
@@ -295,6 +298,7 @@ class MainActivity : AppCompatActivity() {
                 target.clear()
                 obj.keys().forEach { name -> target[name] = obj.optInt(name) }
             }
+            loadMap("serverTargetHistory", serverTargetHistory)
             loadMap("ourAttackStats", ourAttackStats)
             loadMap("receptionCounts", receptionCounts)
             loadMap("receptionCountsByRotation", receptionCountsByRotation)
@@ -376,6 +380,7 @@ class MainActivity : AppCompatActivity() {
         put("receptionByPlayerPosition", JSONObject(receptionByPlayerPosition as Map<*, *>))
         put("activeRolePlayers", JSONObject(activeRolePlayers as Map<*, *>))
         put("opponentActiveRolePlayers", JSONObject(opponentActiveRolePlayers as Map<*, *>))
+        put("serverTargetHistory", JSONObject(serverTargetHistory as Map<*, *>))
         put("viewerServerCounts", JSONObject((currentOpponentServer()?.let { serverSetCounts[serverKey(it)] } ?: emptyMap<String, Int>()) as Map<*, *>))
         put("rotation0", currentRotation[0]); put("rotation1", currentRotation[1])
         for (ti in 0..1) {
@@ -544,6 +549,7 @@ class MainActivity : AppCompatActivity() {
             restoreJsonMap(receptionByPlayerPosition, j.optJSONObject("receptionByPlayerPosition"))
             restoreJsonMap(activeRolePlayers, j.optJSONObject("activeRolePlayers"))
             restoreJsonMap(opponentActiveRolePlayers, j.optJSONObject("opponentActiveRolePlayers"))
+            restoreJsonMap(serverTargetHistory, j.optJSONObject("serverTargetHistory"))
             restoreJsonMap(viewerServerCounts, j.optJSONObject("viewerServerCounts"))
             currentRotation[0] = j.optInt("rotation0", currentRotation[0])
             currentRotation[1] = j.optInt("rotation1", currentRotation[1])
@@ -630,6 +636,55 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun viewerPreviousServiceCourt() {
+        val key = currentOpponentServer()?.let { serverKey(it) }
+        val byPosition = Array(6) { mutableMapOf<String, Int>() }
+        if (key != null) serverTargetHistory.forEach { (raw, n) ->
+            val event = JSONArray(raw)
+            val pos = event.optInt(2, -1)
+            if (event.optInt(0) < currentSet && event.optString(1) == key && pos in 0..5) {
+                val name = event.optString(3)
+                byPosition[pos][name] = (byPosition[pos][name] ?: 0) + n
+            }
+        }
+        val counts = IntArray(6) { byPosition[it].values.sum() }
+        val total = counts.sum()
+        val highest = counts.maxOrNull() ?: 0
+        root.addView(TextView(this).apply {
+            text = "ΣΤΟΧΟΣ SERVER — ΠΡΟΗΓΟΥΜΕΝΑ ΣΕΤ · $total"
+            gravity = Gravity.CENTER; textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        if (total == 0) root.addView(TextView(this).apply {
+            text = "Χωρίς ιστορικό προηγούμενων σετ"; gravity = Gravity.CENTER; textSize = 12f
+        })
+        for (positions in arrayOf(intArrayOf(3,2,1), intArrayOf(4,5,0))) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (pos in positions) {
+                val n = counts[pos]
+                row.addView(TextView(this).apply {
+                    text = buildString {
+                        append("P${pos+1}")
+                        if (n > 0) {
+                            append(" · $n (${n*100/total}%)")
+                            byPosition[pos].entries.sortedByDescending { it.value }.forEach { (name, count) ->
+                                append("\n${name.take(3)}: $count")
+                            }
+                        }
+                    }
+                    gravity = Gravity.CENTER; textSize = 13f; setTextColor(Color.BLACK)
+                    minHeight = (70 * resources.displayMetrics.density).toInt()
+                    setPadding(3,6,3,6)
+                    background = GradientDrawable().apply {
+                        setColor(if (highest > 0 && n == highest) Color.rgb(239,133,133) else Color.rgb(239,209,165))
+                        setStroke(2, Color.WHITE)
+                    }
+                }, LinearLayout.LayoutParams(0, -1, 1f))
+            }
+            root.addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+    }
+
     private fun showViewer() {
         currentScreen = "VIEWER"
         base("VIEWER — LIVE")
@@ -642,6 +697,7 @@ class MainActivity : AppCompatActivity() {
             text = "ΤΕΛΕΥΤΑΙΑ ΕΝΕΡΓΕΙΑ: $lastActionText"; gravity = Gravity.CENTER; textSize = 15f
         })
         viewerCourt("ΣΤΟΧΟΣ SERVER: " + (currentOpponentServer()?.name?.takeIf { it.isNotBlank() } ?: "—"), "RECEPTION")
+        viewerPreviousServiceCourt()
         viewerCourt("SIDE-OUT", "SIDE_OUT")
         viewerCourt("TRANSITION", "TRANSITION")
         root.addView(button("ΜΟΤΙΒΟ SERVICE") { showServicePattern() })
@@ -1424,6 +1480,7 @@ class MainActivity : AppCompatActivity() {
                 completedSetCounts.clear()
                 completedSetBackCounts.clear()
                 completedSetFrontCounts.clear()
+                serverTargetHistory.clear()
                 serverPreviousCounts.clear()
                 serverPreviousBackCounts.clear()
                 serverPreviousFrontCounts.clear()
@@ -1653,6 +1710,10 @@ class MainActivity : AppCompatActivity() {
         val server = currentOpponentServer()
         val serverKey = server?.let { serverKey(it) }
         if (serverKey != null) {
+            if (courtPos != null) {
+                val historyKey = JSONArray().put(currentSet).put(serverKey).put(courtPos).put(whoForAction).toString()
+                serverTargetHistory[historyKey] = (serverTargetHistory[historyKey] ?: 0) + 1
+            }
             val map = serverPreviousCounts.getOrPut(serverKey) { mutableMapOf() }
             map[role] = (map[role] ?: 0) + 1
             val setMap = serverSetCounts.getOrPut(serverKey) { mutableMapOf() }
