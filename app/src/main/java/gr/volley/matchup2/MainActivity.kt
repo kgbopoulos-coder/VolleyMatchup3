@@ -370,6 +370,12 @@ class MainActivity : AppCompatActivity() {
         put("receptionBack", JSONObject(receptionBackCounts as Map<*, *>))
         put("receptionFront", JSONObject(receptionFrontCounts as Map<*, *>))
         put("receptionPosition", JSONObject(receptionPositionCounts as Map<*, *>))
+        put("ourAttackStats", JSONObject(ourAttackStats as Map<*, *>))
+        put("receptionByPlayerRotation", JSONObject(receptionByPlayerRotation as Map<*, *>))
+        put("receptionByPlayerPosition", JSONObject(receptionByPlayerPosition as Map<*, *>))
+        put("activeRolePlayers", JSONObject(activeRolePlayers as Map<*, *>))
+        put("opponentActiveRolePlayers", JSONObject(opponentActiveRolePlayers as Map<*, *>))
+        put("viewerServerCounts", JSONObject((currentOpponentServer()?.let { serverSetCounts[serverKey(it)] } ?: emptyMap<String, Int>()) as Map<*, *>))
         put("rotation0", currentRotation[0]); put("rotation1", currentRotation[1])
         for (ti in 0..1) {
             put("roster$ti", JSONArray().apply {
@@ -513,6 +519,8 @@ class MainActivity : AppCompatActivity() {
         obj.keys().forEach { k -> dst[k] = obj.optInt(k) }
     }
 
+    private val viewerServerCounts = mutableMapOf<String, Int>()
+
     private fun applyViewerState(j: JSONObject) {
         runOnUiThread {
             teams[0].name = j.optString("team0", teams[0].name)
@@ -530,6 +538,12 @@ class MainActivity : AppCompatActivity() {
             restoreJsonMap(receptionBackCounts, j.optJSONObject("receptionBack"))
             restoreJsonMap(receptionFrontCounts, j.optJSONObject("receptionFront"))
             restoreJsonMap(receptionPositionCounts, j.optJSONObject("receptionPosition"))
+            restoreJsonMap(ourAttackStats, j.optJSONObject("ourAttackStats"))
+            restoreJsonMap(receptionByPlayerRotation, j.optJSONObject("receptionByPlayerRotation"))
+            restoreJsonMap(receptionByPlayerPosition, j.optJSONObject("receptionByPlayerPosition"))
+            restoreJsonMap(activeRolePlayers, j.optJSONObject("activeRolePlayers"))
+            restoreJsonMap(opponentActiveRolePlayers, j.optJSONObject("opponentActiveRolePlayers"))
+            restoreJsonMap(viewerServerCounts, j.optJSONObject("viewerServerCounts"))
             currentRotation[0] = j.optInt("rotation0", currentRotation[0])
             currentRotation[1] = j.optInt("rotation1", currentRotation[1])
             for (ti in 0..1) {
@@ -558,6 +572,63 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun viewerCourt(title: String, context: String) {
+        val rotation = teamRotation(0)
+        val reception = context == "RECEPTION"
+        val roles = receptionRoles(rotation)
+        val entries = ourAttackStats.entries.filter {
+            val p = it.key.split("|")
+            p.size == 6 && p[0] == context && p[1] == rotation.toString()
+        }
+        val counts = IntArray(6)
+        val wins = IntArray(6)
+        val names = Array(6) { "" }
+        for (pos in 0..5) {
+            val ri = when(pos) { 0 -> 0; 5 -> 1; 4 -> 2; else -> -1 }
+            val role = if (reception) {
+                if (ri < 0) continue
+                roles[ri]
+            } else attackRoleAt(rotation, pos) ?: continue
+            val actualRole = if (!reception && pos in listOf(0,4,5) && role in listOf("Κ1","Κ2")) "Λ" else role
+            val name = tacticalPlayerForRole(0, actualRole)?.name?.takeIf { it.isNotBlank() } ?: actualRole
+            names[pos] = name.take(3)
+            if (reception) counts[pos] = viewerServerCounts[role] ?: 0
+            else {
+                val group = entries.filter { val p = it.key.split("|"); p[2] == "P${pos+1}" && p[4] == name }
+                counts[pos] = group.sumOf { it.value }
+                wins[pos] = group.filter { it.key.endsWith("|+") }.sumOf { it.value }
+            }
+        }
+        val total = counts.sum()
+        val maxCount = counts.maxOrNull() ?: 0
+        val rates = DoubleArray(6) { if (counts[it] > 0) wins[it].toDouble() / counts[it] else 0.0 }
+        val best = rates.maxOrNull() ?: 0.0
+        root.addView(TextView(this).apply {
+            text = "$title — R$rotation · $total"
+            gravity = Gravity.CENTER; textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        })
+        for (positions in arrayOf(intArrayOf(3,2,1), intArrayOf(4,5,0))) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (pos in positions) {
+                val n = counts[pos]
+                val pct = if (reception) { if (total > 0) n * 100.0 / total else 0.0 } else rates[pos] * 100
+                val pctText = "${pct.toInt()}%"
+                val color = if (!reception && best > 0 && rates[pos] == best) "#00852C" else "#222222"
+                val detail = if (names[pos].isBlank()) "" else if (reception) "$n/$total" else "${wins[pos]}/$n"
+                row.addView(TextView(this).apply {
+                    text = Html.fromHtml("P${pos+1}<br/><b>${android.text.TextUtils.htmlEncode(names[pos])}</b><br/>$detail " + if (names[pos].isBlank()) "" else "<font color='$color'><b>$pctText</b></font>", Html.FROM_HTML_MODE_LEGACY)
+                    gravity = Gravity.CENTER; textSize = 13f; setTextColor(Color.BLACK)
+                    background = GradientDrawable().apply {
+                        setColor(if (maxCount > 0 && n == maxCount) Color.rgb(239,133,133) else Color.rgb(239,209,165))
+                        setStroke(2, Color.WHITE)
+                    }
+                }, LinearLayout.LayoutParams(0, (70 * resources.displayMetrics.density).toInt(), 1f))
+            }
+            root.addView(row)
+        }
+    }
+
     private fun showViewer() {
         currentScreen = "VIEWER"
         base("VIEWER — LIVE")
@@ -569,6 +640,9 @@ class MainActivity : AppCompatActivity() {
         root.addView(TextView(this).apply {
             text = "ΤΕΛΕΥΤΑΙΑ ΕΝΕΡΓΕΙΑ: $lastActionText"; gravity = Gravity.CENTER; textSize = 15f
         })
+        viewerCourt("ΣΤΟΧΟΣ SERVER: " + (currentOpponentServer()?.name?.takeIf { it.isNotBlank() } ?: "—"), "RECEPTION")
+        viewerCourt("SIDE-OUT", "SIDE_OUT")
+        viewerCourt("TRANSITION", "TRANSITION")
         root.addView(button("ΜΟΤΙΒΟ SERVICE") { showServicePattern() })
         root.addView(button("ΜΟΤΙΒΟ ΕΠΙΘΕΣΗΣ") { showAttackPattern() })
         root.addView(button("MATCHUP") { showMatchup() })
