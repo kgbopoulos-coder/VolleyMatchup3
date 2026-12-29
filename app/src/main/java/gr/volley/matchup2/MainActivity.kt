@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     private val nextAttackContext = arrayOf<String?>(null, null)
     private var lastAttackerContext: String? = null
     private val initialRotation = intArrayOf(1, 1)
+    private val initialLibero = intArrayOf(-1, -1)
     // Explicit logical rotation labels. Order is P1 -> P6 -> P5 -> P4 -> P3 -> P2 -> P1.
     private val currentRotation = intArrayOf(1, 1)
     private val receptionCounts = mutableMapOf<String, Int>()
@@ -204,6 +205,8 @@ class MainActivity : AppCompatActivity() {
             data.put("set", currentSet)
             data.put("score", org.json.JSONArray(score.toList()))
             data.put("rotation", org.json.JSONArray(currentRotation.toList()))
+            data.put("initialRotation", JSONArray(initialRotation.toList()))
+            data.put("initialLibero", JSONArray(initialLibero.toList()))
             data.put("serving", servingTeam)
             data.put("receivingDone", receptionRecordedThisRally)
             data.put("attackCount", ourAttackCountThisRally)
@@ -273,6 +276,8 @@ class MainActivity : AppCompatActivity() {
             }
             loadArray("score", score)
             loadArray("rotation", currentRotation)
+            loadArray("initialRotation", initialRotation)
+            loadArray("initialLibero", initialLibero)
             loadArray("selected0", selected[0]); loadArray("selected1", selected[1])
             loadArray("p1_0", p1Formation[0]); loadArray("p1_1", p1Formation[1])
             val names = data.optJSONArray("teams")
@@ -1107,11 +1112,12 @@ class MainActivity : AppCompatActivity() {
             adapter = ArrayAdapter(this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
                 candidates.map { teams[ti].roster[it].name })
-            val current = assignments["Λ"]
+            val current = initialLibero[ti].takeIf { it >= 0 } ?: assignments["Λ"]
             val chosen = candidates.indexOf(current).takeIf { it >= 0 } ?: 0
             setSelection(chosen)
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(a: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    initialLibero[ti] = candidates[pos]
                     assignments["Λ"] = candidates[pos]
                     saveMatchData()
                 }
@@ -1212,6 +1218,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyInitialRotations() {
         for (ti in 0..1) {
+            val assignments = if (ti == 0) activeRolePlayers else opponentActiveRolePlayers
+            assignments.clear()
+            val libero = initialLibero[ti].takeIf { it in liberoCandidates(ti) } ?: liberoCandidates(ti).firstOrNull()
+            if (libero != null) assignments["Λ"] = libero
             p1Formation[ti].copyInto(selected[ti])
             // The selector names the volleyball rotation directly; it is NOT a count
             // of clockwise steps from P1.
@@ -1528,6 +1538,20 @@ class MainActivity : AppCompatActivity() {
         score[0] = 0
         score[1] = 0
         currentSet++
+        applyInitialRotations()
+        ourAttackCountThisRally = 0
+        rallyBallTeam = null
+        lastActionWasBlock = false
+        lastAttackerTeam = null
+        lastAttackerName = null
+        lastAttackerPosition = null
+        lastAttackerContext = null
+        nextAttackContext[0] = null
+        nextAttackContext[1] = null
+        lastTouchedTeam = null
+        lastTouchedPos = null
+        lastTouchWasBlock = false
+        undoSnapshot = null
         Toast.makeText(this, "Έναρξη σετ $currentSet", Toast.LENGTH_SHORT).show()
         showCourt()
     }
